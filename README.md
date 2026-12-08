@@ -56,29 +56,56 @@ docker compose stop
 
 [Codex 非交互模式文档](https://learn.chatgpt.com/docs/non-interactive-mode)
 
-## 验证
+## 验证与证据
 
-在 Node.js 24 环境运行 `npm test`，验证文件访问边界、五路并发与顺序排队、同一会话重复提交、停止、重启恢复和网关转发。生命周期测试用确定性 CLI 替身触发边界状态。
+### 自动化回归（无需真实模型）
 
-容器启动并配置模型后，下面的命令会使用真实 CLI 与考试 API 创建两个演示会话，分别执行首轮和追问，共四轮。脚本会检查任务完成、成果变更、周报数值、预览、下载与会话文件边界。它会在当前工作台中保留这两个会话并消耗模型调用额度。
+在 macOS 上使用 Node.js 24 运行 `npm test`，本机完整套件 **5 项通过、0 项失败**。生命周期测试使用模拟 CLI，网关测试使用模拟上游。命令直接输出到终端，仓库没有保存完整的测试日志。
+
+| 测试 | 通过的断言 |
+| --- | --- |
+| [材料与成果访问](test/workspace.test.js) | 同名上传覆盖、会话间文件分离，以及拒绝路径穿越、符号链接和硬链接。 |
+| [任务队列与重启](test/workspace.test.js) | 五个会话并行、按提交顺序补位、拒绝同会话重复提交、取消释放执行槽。服务正常重启后，原运行任务标为中断，排队任务继续调度，上传材料仍可读取。 |
+| [网关认证与限流](test/workspace.test.js) | 请求携带正确的转发认证，未授权请求不访问上游。模拟一次 HTTP 429 后重试成功，响应正文保持一致。 |
+| [Run 终态回归](test/run-gateway-regression.test.js) | 正常完成、显式失败、完成后又失败、失败后又收到完成、普通错误后恢复、非零退出、缺少终态、取消与超时均写入正确状态。 |
+| [工具选择与流回归](test/run-gateway-regression.test.js) | 保留 `auto`、`none`、`required` 和有效的 `allowed_tools`。引用被过滤工具时返回 HTTP 400，不访问上游。SSE 分块切在中文字符内部时，正文仍逐字节一致，后续请求保留 `previous_response_id` 和两类工具结果的 `call_id`。 |
+
+### 真实 Codex CLI 演示
+
+2026 年 12 月 8 日，在 Docker 中通过考试模型 `linext-5.3-luna` 完成两个会话、共四轮。下面的时长与命令数来自 [演示记录](demo/observed.json)，用于说明这四次实际运行，不能当作性能基准。
+
+| 会话与轮次 | 记录时长 / 命令数 | 可核验成果 |
+| --- | --- | --- |
+| CSV 工具 · 首轮 | 59 秒 / 8 条 | 生成按地区汇总营收的 Python CLI、样例 CSV 和用法说明。 |
+| CSV 工具 · 追问 | 57 秒 / 6 条 | 更新原脚本，添加 `--json`，保留默认表格输出。 |
+| 销售周报 · 首轮 | 165 秒 / 19 条 | 上传销售 CSV，生成 Markdown 周报和 JSON 指标。 |
+| 销售周报 · 追问 | 131 秒 / 7 条 | 更新原周报，保留原指标，补充两项「下周跟进」行动。 |
+
+- **独立产物复验**：直接运行 [CSV 工具](demo/results/code/summarize.py)，默认表格排序正确，`--json --top 2` 输出合法 JSON 并返回 APAC 215,520.75、AMER 198,100.75，`--top 0` 返回退出码 2。用 [原始示例 CSV](web/sample.csv) 复算得到 **165 单、34,500 元、9 笔退货、5.45% 退货率**，与 [周报](demo/results/office/weekly-report.md) 和 [指标 JSON](demo/results/office/metrics.json) 一致。
+- **API 端到端证据**：[演示脚本](demo/verify.mjs) 检查两会话、四轮终态、成功执行的命令、追问后原成果变更、周报预览与下载正文一致。用 CSV 工具会话请求另一会话的周报时返回 404。
+- **历史容器复查**：演示时曾检查重建容器后会话和文件可以再次打开，两次追问复用了各自的 Codex 线程。此项来自当时的人工复查，演示脚本不自动验证容器重建或 Thread ID。
+- 浏览器截图：[CSV 工具预览](demo/code-preview.jpg) · [销售周报预览](demo/report-preview.jpg)。
+
+### 浏览器复验（使用已有演示会话）
+
+| 操作 | 实际观察 |
+| --- | --- |
+| 查看首轮和追问 | Safari 中两个演示会话都显示两轮已完成。CSV 工具的追问结果包含 `--json`，周报的追问结果包含「下周跟进」。本次浏览器复验未发送新任务。 |
+| 点击成果下载 | Safari 为 `summarize.py` 打开了文件名正确的「另存为」窗口。未确认这次浏览器下载最终保存到目标目录。下载正文与预览一致已在 API 演示中核验。 |
+| 刷新页面 | 刷新周报页面后仍选中原会话，两轮记录和周报下载入口仍可见。 |
+| 关闭标签再重开 | 切到 CSV 工具会话，关闭并重开 Safari 标签后，页面自动恢复到该会话，追问记录和成果链接仍可见。本次使用的是已完成的会话，未实测在任务执行中关闭并重开。 |
+
+本次浏览器复验未重启容器。真实模型的四轮结果和本机自动化测试是不同层级的证据。
+
+### 复跑真实演示
+
+容器启动并配置模型后，执行下列命令。它会通过真实 CLI 和模型 API 创建两个会话、运行四轮并写入一份新结果，消耗模型调用额度。省略 `EVIDENCE_PATH` 时只将结果输出到终端。
 
 ```sh
-EVIDENCE_PATH=demo/observed.json node demo/verify.mjs
+EVIDENCE_PATH=demo/observed-rerun.json node demo/verify.mjs
 ```
 
-如需改用其他本机端口，额外设置 `WORKSPACE_URL=http://127.0.0.1:4180`。演示素材可直接使用 [示例 CSV](web/sample.csv)。
-
-### 实际运行记录
-
-2026 年 12 月 8 日，Docker 内的 Codex CLI 通过考试模型 `linext-5.3-luna` 完成两个会话共四轮。容器重建后，两条会话的历史和成果仍可打开。检查持久化的 Codex 历史，两个追问分别复用了各自首轮创建的线程。
-
-| 演示 | 验证结果 | 产物 |
-| --- | --- | --- |
-| CSV 汇总工具 | 正常输入退出码为 0，无效参数退出码为 2。追问增加了 `--json`，下载后复跑并校验前两名区域的金额与顺序。 | [脚本](demo/results/code/summarize.py) · [样例](demo/results/code/example.csv) · [代码预览](demo/code-preview.jpg) |
-| 销售周报 | CSV 复算得到 165 单、34,500 元、9 笔退货。报告展示 5.45% 退货率，追问保留原有数据并补充两项跟进行动。 | [周报](demo/results/office/weekly-report.md) · [指标](demo/results/office/metrics.json) · [周报预览](demo/report-preview.jpg) |
-
-[四轮实际运行记录](demo/observed.json)含命令数、退出码、文件名和助手回复。浏览器中还验证了会话切换、刷新恢复和文本预览。
-
+如使用其他本机端口，额外设置 `WORKSPACE_URL=http://127.0.0.1:4180`。
 
 ## 已知限制
 
