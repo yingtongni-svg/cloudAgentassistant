@@ -1,0 +1,26 @@
+services:
+  workspace:
+    build: .
+    ports:
+      - "127.0.0.1:${WORKSPACE_PORT:-4173}:4173"
+    environment:
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-https://showmevibecode.up.railway.app/api/model/v1}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      MODEL_ID: ${MODEL_ID:-}
+      RUN_TIMEOUT_SECONDS: ${RUN_TIMEOUT_SECONDS:-600}
+    volumes:
+      - workspace-data:/data
+    # Bubblewrap needs Linux user/mount namespaces. Docker Desktop's default
+    # seccomp profile blocks them. The Agent still uses its workspace sandbox.
+    security_opt:
+      - seccomp:unconfined
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    stop_grace_period: 15s
+volumes:
+  workspace-data:

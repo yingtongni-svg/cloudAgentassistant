@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>Fieldwork · Agent 工作台</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="会话导航">
+      <div class="brand"><div class="brand-mark" aria-hidden="true"><img src="/mark.svg" alt=""></div><div><strong>Fieldwork<span>.</span></strong><small>Agent 工作台</small></div></div>
+      <button type="button" class="new-session" id="new-session"><span class="icon" data-icon="plus"></span>新建会话</button>
+      <div class="nav-label">会话<span id="session-count"></span></div>
+      <div class="sessions" id="sessions"></div>
+      <div class="side-footer"><div class="local-icon"><span class="icon" data-icon="box"></span></div><div><strong>本地工作区</strong><small>单用户 · Docker</small></div></div>
+    </aside>
+    <div class="body">
+      <header class="header">
+        <div class="crumb"><button type="button" class="icon-button mobile-nav" id="mobile-nav" aria-expanded="false" aria-controls="sidebar" title="会话导航" aria-label="会话导航"><span class="icon" data-icon="menu"></span></button><span class="crumb-root">工作台</span><span class="crumb-sep">/</span><strong id="current-title">概览</strong><button id="rename" type="button" class="icon-button rename" title="重命名会话" aria-label="重命名会话" hidden><span class="icon" data-icon="edit"></span></button></div>
+        <div class="header-actions">
+          <span class="engine" id="engine" title="检查服务配置"><span class="dot"></span>Codex CLI</span>
+          <button type="button" class="icon-button mobile-files" id="mobile-files" title="工作文件" aria-label="工作文件" aria-pressed="false" aria-controls="file-panel"><span class="icon" data-icon="folder"></span></button>
+        </div>
+      </header>
+      <main class="main">
+        <section class="conversation" aria-label="对话">
+          <div class="scroll" id="scroll">
+            <div class="welcome" id="welcome">
+              <div class="hero">
+                <div class="hero-orbit" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+                <div class="hero-content"><div class="hero-label"><span class="spark">✦</span> FIELDWORK DESK</div><h1>把工作交给 Agent<span>。</span></h1><p>开发工具、分析材料、整理报告。<br>每个会话都有自己的文件、进度和成果。</p></div>
+              </div>
+              <div class="starter-heading"><h2>从一个任务开始</h2><span>试试这些示例</span></div>
+              <div class="starters">
+                <button type="button" class="starter" data-example="code"><span class="tile-icon mint"><span class="icon" data-icon="terminal"></span></span><strong>开发一个小工具</strong><small>写一个 CSV 汇总 CLI，并验证结果</small><span class="starter-arrow icon" data-icon="diagonal"></span></button>
+                <button type="button" class="starter" data-example="work"><span class="tile-icon sand"><span class="icon" data-icon="chart"></span></span><strong>分析工作材料</strong><small>整理销售数据，输出简洁的周报</small><span class="starter-arrow icon" data-icon="diagonal"></span></button>
+              </div>
+            </div>
+            <div class="turns" id="turns" aria-live="polite"></div>
+          </div>
+          <div class="composer-wrap">
+            <p id="setup-note" class="setup-note" hidden>待配置模型。填写服务端 <code>.env</code> 中的模型和密钥后，重启应用即可发送任务。</p>
+            <form id="composer" class="composer">
+              <label class="sr-only" for="prompt">输入任务</label>
+              <textarea id="prompt" placeholder="描述你想完成的任务…" rows="2" maxlength="16000"></textarea>
+              <div class="composer-toolbar"><button type="button" id="attach" class="attach"><span class="icon" data-icon="clip"></span>上传文件</button><div class="composer-actions"><span class="keyboard">Enter 发送 · Shift + Enter 换行</span><button id="stop" type="button" class="stop" hidden><span class="icon" data-icon="stop"></span>停止</button><button type="submit" id="send" class="send" aria-label="发送任务" title="发送任务"><span class="icon" data-icon="up"></span></button></div></div>
+            </form>
+            <div class="composer-note">每个会话会自动保存。任务在你离开页面后继续执行。</div>
+          </div>
+        </section>
+        <aside class="files-panel" id="file-panel" aria-label="会话文件">
+          <div class="files-heading"><div class="panel-icon"><span class="icon" data-icon="folder"></span></div><div><h2>工作文件</h2><p>当前会话的材料与交付</p></div></div>
+          <div class="file-section">
+            <div class="file-section-title"><h3><span class="icon" data-icon="clip"></span>上传材料 <span class="count" id="input-count">0</span></h3><button type="button" class="icon-button" id="upload" title="添加材料" aria-label="添加材料"><span class="icon" data-icon="plus"></span></button></div>
+            <div id="inputs" class="file-list"></div>
+          </div>
+          <div class="file-section">
+            <div class="file-section-title"><h3><span class="icon" data-icon="box"></span>任务成果 <span class="count" id="output-count">0</span></h3></div>
+            <div id="outputs" class="file-list"></div>
+          </div>
+          <a class="sample" id="sample" href="/sample.csv" download="销售样例.csv"><span class="icon" data-icon="download"></span>下载销售示例 CSV</a>
+        </aside>
+      </main>
+    </div>
+  </div>
+  <input type="file" id="picker" multiple hidden>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <dialog id="preview"><div class="dialog-head"><strong id="preview-title"></strong><button type="button" class="icon-button" id="close-preview" title="关闭预览" aria-label="关闭预览"><span class="icon" data-icon="close"></span></button></div><pre id="preview-content"></pre></dialog>
+  <dialog id="rename-dialog"><form id="rename-form"><div class="dialog-head"><strong>重命名会话</strong><button type="button" class="icon-button" id="close-rename" title="关闭" aria-label="关闭"><span class="icon" data-icon="close"></span></button></div><label class="sr-only" for="rename-input">会话名称</label><input id="rename-input" required maxlength="100"><div class="dialog-actions"><button class="confirm" type="submit">保存</button></div></form></dialog>
+</body>
+</html>
