@@ -15,6 +15,31 @@ function adapt(payload) {
   return { ...payload, tools };
 }
 
+function toolChoiceError(choice, tools = []) {
+  if (choice == null || choice === 'auto' || choice === 'none') return;
+  if (choice === 'required') {
+    if (tools.length === 0) return 'tool_choice=required，但网关过滤后没有可调用的工具。';
+    return;
+  }
+
+  const isAvailable = selected => typeof selected?.name === 'string' && selected.name.length > 0 &&
+    tools.some(tool => tool.type === selected.type && tool.name === selected.name);
+  if (choice.type === 'allowed_tools') {
+    if (!Array.isArray(choice.tools) || !['auto', 'required'].includes(choice.mode)) {
+      return 'tool_choice.allowed_tools 需要指定有效的 mode 和 tools 列表。';
+    }
+    if (choice.mode === 'required' && choice.tools.length === 0) {
+      return 'tool_choice.allowed_tools 使用 required 时至少需要一个可调用的工具。';
+    }
+    if (!choice.tools.every(isAvailable)) {
+      return 'tool_choice.allowed_tools 包含网关过滤后不可用的工具。';
+    }
+    return;
+  }
+
+  if (!isAvailable(choice)) return 'tool_choice 指定的工具在网关过滤后不可用。';
+}
+
 function requestQueue(limit) {
   const waiting = [];
   let active = 0;
@@ -99,7 +124,16 @@ export async function startGateway(settings) {
         chunks.push(chunk);
       }
       const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      const body = JSON.stringify(adapt(payload));
+      const adapted = adapt(payload);
+      const invalidChoice = toolChoiceError(adapted.tool_choice, Array.isArray(adapted.tools) ? adapted.tools : []);
+      if (invalidChoice) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: {
+          message: invalidChoice, type: 'invalid_request_error', param: 'tool_choice'
+        } }));
+        return;
+      }
+      const body = JSON.stringify(adapted);
       for (let attempt = 0; attempt <= 5; attempt++) {
         const release = await queue.acquire(abort.signal);
         try {

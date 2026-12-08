@@ -107,7 +107,10 @@ export function makeRunner(db, root, settings, gateway, notify) {
     let requestedStatus;
     let stderr = '';
     let failure = '';
-    let completed = false;
+    // Each CLI process executes one turn. A failed turn stays failed even if
+    // the process also emits a completion event.
+    let turnStatus;
+    let turnError;
     let answer = '';
     let killTimer;
     function kill(signal) {
@@ -137,9 +140,10 @@ export function makeRunner(db, root, settings, gateway, notify) {
         db.prepare('UPDATE sessions SET thread_id=? WHERE id=?').run(event.thread_id, run.session_id);
         if (resume && event.thread_id === session.thread_id) push(run, 'status', '已恢复原 Codex 会话');
       } else if (event.type === 'turn.completed') {
-        completed = true;
+        if (turnStatus !== 'failed') turnStatus = 'completed';
       } else if (event.type === 'turn.failed') {
-        failure = event.error?.message || failure || '模型执行失败。';
+        turnStatus = 'failed';
+        turnError = event.error?.message || turnError || failure || '模型执行失败。';
       } else if (event.type === 'error') {
         failure = event.message || failure;
         push(run, 'status', event.message);
@@ -170,10 +174,11 @@ export function makeRunner(db, root, settings, gateway, notify) {
           interrupted: '服务关闭中断了执行。可在当前会话继续。'
         };
         finish(run, requestedStatus, answer, descriptions[requestedStatus]);
-      } else if (code === 0 && completed) {
+      } else if (code === 0 && turnStatus === 'completed') {
         finish(run, 'completed', answer);
       } else {
-        finish(run, 'failed', answer, failure || stderr.trim().slice(-1400) || 'Codex 退出，状态 ' + code);
+        const exitError = code === 0 ? 'Codex 未报告任务完成。' : 'Codex 退出，状态 ' + code;
+        finish(run, 'failed', answer, turnError || failure || stderr.trim().slice(-1400) || exitError);
       }
       wake();
     });
