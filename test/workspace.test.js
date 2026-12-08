@@ -35,7 +35,7 @@ test('material and artifact access checks', () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('queue, cancellation, uploads, and restart recovery', { timeout: 20000 }, async () => {
+test('five concurrent sessions, FIFO queue, cancellation, uploads, and restart recovery', { timeout: 20000 }, async () => {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'fieldwork-api-'));
   const fixture = path.join(root, 'fixture');
   // Test double covers lifecycle edge cases with deterministic long-running turns.
@@ -79,30 +79,33 @@ test('queue, cancellation, uploads, and restart recovery', { timeout: 20000 }, a
   try {
     await launch();
     const ids = [];
-    for (const title of ['first', 'second', 'third']) {
+    assert.equal((await call('/api/health'))[1].maxConcurrent, 5);
+    for (let number = 1; number <= 7; number++) {
+      const title = 'Session ' + number;
       const [status, result] = await call('/api/sessions', 'POST', { title });
       assert.equal(status, 201);
       ids.push(result.id);
     }
-    const [a, b, c] = ids;
+    const [a, b, c, d, e, f, g] = ids;
     assert.equal((await call(sessionPath(a) + '/files?name=data.txt', 'PUT', 'source', 'application/octet-stream'))[0], 201);
     const links = '/files?group=inputs&path=data.txt&preview=1';
     assert.deepEqual(await call(sessionPath(a) + links), [200, 'source']);
     assert.equal((await call(sessionPath(b) + links))[0], 404);
     assert.equal((await call('/api/sessions', 'POST', {}, 'application/json', { Origin: 'https://other.test' }))[0], 403);
     for (const id of ids) assert.equal((await call(sessionPath(id) + '/runs', 'POST', { prompt: 'hold' }))[0], 202);
-    await state(a, 'running');
-    await state(b, 'running');
-    await state(c, 'queued');
+    for (const id of [a, b, c, d, e]) await state(id, 'running');
+    await state(f, 'queued');
+    await state(g, 'queued');
     assert.equal((await call(sessionPath(a) + '/runs', 'POST', { prompt: 'duplicate' }))[0], 409);
     assert.equal((await call(sessionPath(a) + '/cancel', 'POST', { run: (await last(a)).id }))[0], 202);
     await state(a, 'cancelled');
-    await state(c, 'running');
+    await state(f, 'running');
+    await state(g, 'queued');
     app.kill('SIGTERM');
     await stopped;
     await launch();
-    await state(b, 'interrupted');
-    await state(c, 'interrupted');
+    for (const id of [b, c, d, e, f]) await state(id, 'interrupted');
+    await state(g, 'running');
     assert.deepEqual(await call(sessionPath(a) + links), [200, 'source']);
   } finally {
     if (app?.exitCode === null) {
@@ -113,14 +116,19 @@ test('queue, cancellation, uploads, and restart recovery', { timeout: 20000 }, a
   }
 });
 
-test('gateway authenticates CLI and streams supported Responses tools', async () => {
+test('gateway authenticates CLI, retries HTTP 429, and streams supported tools', async () => {
   let received;
+  let requests = 0;
   const stream = 'event: response.completed\ndata: {"type":"response.completed"}\n\n';
   const upstream = http.createServer(async (req, res) => {
     const parts = [];
     for await (const chunk of req) parts.push(chunk);
     received = { authorization: req.headers.authorization, path: req.url,
       payload: JSON.parse(Buffer.concat(parts)) };
+    if (++requests === 1) {
+      res.writeHead(429, { 'Retry-After': '0' }).end();
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.end(stream);
   });
@@ -139,6 +147,7 @@ test('gateway authenticates CLI and streams supported Responses tools', async ()
       headers: { Authorization: 'Bearer ' + gateway.token } });
     assert.equal(response.headers.get('content-type'), 'text/event-stream');
     assert.equal(await response.text(), stream);
+    assert.equal(requests, 2);
     assert.deepEqual(received, { authorization: 'Bearer upstream-only', path: '/v1/responses',
       payload: { stream: true, tools: [{ type: 'function', name: 'shell' }, { type: 'custom', name: 'patch' }] } });
   } finally {

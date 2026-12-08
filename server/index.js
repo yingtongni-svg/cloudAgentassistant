@@ -17,9 +17,9 @@ const root = fs.realpathSync(location);
 const db = openStore(path.join(root, 'workspace.sqlite'));
 const web = fileURLToPath(new URL('../web/', import.meta.url));
 const clients = new Set();
-function notify(session) {
+function notify(session, event = 'change') {
   for (const client of clients) {
-    client.write('event: change\ndata: ' + JSON.stringify({ session }) + '\n\n');
+    client.write('event: ' + event + '\ndata: ' + JSON.stringify({ session }) + '\n\n');
     if (client.writableLength > 65536) client.destroy();
   }
 }
@@ -99,7 +99,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (route === '/api/health' && method === 'GET') {
-      send(res, 200, { ok: true, configured: settings.ready, model: settings.model || null, engine: 'Codex CLI' });
+      send(res, 200, { ok: true, configured: settings.ready, model: settings.model || null, engine: 'Codex CLI', maxConcurrent: runner.maxConcurrent });
       return;
     }
     if (route === '/api/events' && method === 'GET') {

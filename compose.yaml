@@ -7,6 +7,8 @@ services:
       MODEL_BASE_URL: ${MODEL_BASE_URL:-https://showmevibecode.up.railway.app/api/model/v1}
       MODEL_API_KEY: ${MODEL_API_KEY:-}
       MODEL_ID: ${MODEL_ID:-}
+      MAX_MODEL_REQUESTS: ${MAX_MODEL_REQUESTS:-1}
+      MAX_CONCURRENT_RUNS: ${MAX_CONCURRENT_RUNS:-5}
       RUN_TIMEOUT_SECONDS: ${RUN_TIMEOUT_SECONDS:-600}
     volumes:
       - workspace-data:/data

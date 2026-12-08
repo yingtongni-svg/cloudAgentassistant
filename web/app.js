@@ -51,9 +51,16 @@ const examples = {
   code: '请用 Python 标准库开发一个 CSV 汇总命令行工具，按 region 汇总 revenue，并支持 --top 选项。把脚本、样例 CSV 和用法说明放到 outputs/。运行至少一条正常用例和一条输入校验用例，报告结果。',
   work: '请分析我上传的销售 CSV，计算总订单、营收、退货率以及按地区的营收。检查高退货率记录，说明口径，提出两条下周行动建议。将中文周报保存为 outputs/销售周报.md。'
 };
+const OPEN_LIMIT = 5;
+const OPEN_STORAGE = 'fieldwork-open-sessions';
+const ACTIVE_STORAGE = 'fieldwork-session';
 const drafts = new Map();
 const progressOpen = new Map();
 let selected = null;
+let openIds = [];
+let maxConcurrent = OPEN_LIMIT;
+let creating = false;
+let initialized = false;
 let detail = null;
 let list = [];
 let configured = false;
@@ -66,6 +73,8 @@ let previewRevision = 0;
 let lastDetailSignature = '';
 let toastTimer;
 let refreshTimer;
+let refreshHistory = false;
+let refreshCurrent = false;
 
 const endpoint = (id, suffix = '') => '/api/sessions/' + id + suffix;
 const isActive = run => ['running', 'queued'].includes(run?.status);
@@ -104,11 +113,58 @@ function updateControls() {
   byId('upload').disabled = busy || uploading;
   byId('stop').hidden = !isActive(latestRun());
   byId('rename').hidden = !selected;
+  const full = openIds.length >= OPEN_LIMIT;
+  byId('new-session').disabled = creating || full || !initialized;
+  byId('new-session').title = full ? '关闭一个标签后可新建会话' : '新建会话';
+}
+
+function sessionDot(status) {
+  const dot = el('span', 'dot ' + (['running', 'queued', 'completed'].includes(status) ? status : 'failed'));
+  dot.setAttribute('aria-label', statusNames[status]);
+  return dot;
+}
+
+function renderDock() {
+  const tabs = byId('open-tabs');
+  const opened = openIds.map(id => list.find(session => session.id === id)).filter(Boolean);
+  const focused = document.activeElement;
+  const scrollLeft = tabs.scrollLeft;
+  tabs.replaceChildren(...opened.map(session => {
+    const item = el('div', 'open-tab');
+    item.dataset.id = session.id;
+    const button = el('button', 'tab-select');
+    button.type = 'button';
+    button.title = session.title + (session.status ? ' · ' + statusNames[session.status] : '');
+    if (session.id === selected) button.setAttribute('aria-current', 'page');
+    if (session.status) button.append(sessionDot(session.status));
+    button.append(el('span', 'tab-title', session.title));
+    button.addEventListener('click', () => select(session.id).catch(error => toast(error.message)));
+    const close = el('button', 'icon-button tab-close');
+    close.type = 'button';
+    close.title = '关闭标签 · ' + session.title;
+    close.setAttribute('aria-label', close.title);
+    close.append(icon('close'));
+    close.addEventListener('click', () => closeTab(session.id).catch(error => toast(error.message)));
+    item.append(button, close);
+    return item;
+  }));
+  tabs.scrollLeft = scrollLeft;
+  if (focused?.parentElement?.matches('.open-tab')) {
+    [...tabs.children].find(item => item.dataset.id === focused.parentElement.dataset.id)
+      ?.querySelector(focused.classList.contains('tab-close') ? '.tab-close' : '.tab-select')?.focus({ preventScroll: true });
+  }
+  byId('open-count').textContent = '已打开 ' + openIds.length + '/' + OPEN_LIMIT;
+  const running = list.filter(session => session.status === 'running').length;
+  const queued = list.filter(session => session.status === 'queued').length;
+  const summary = '运行 ' + running + '/' + maxConcurrent + (queued ? ' · 排队 ' + queued : '');
+  const status = byId('run-count');
+  if (status.textContent !== summary) status.textContent = summary;
 }
 
 function renderSessions() {
   const container = byId('sessions');
   byId('session-count').textContent = list.length || '';
+  renderDock();
   if (!list.length) {
     container.replaceChildren(el('p', 'nav-empty', '还没有会话'));
     return;
@@ -121,11 +177,7 @@ function renderSessions() {
     button.dataset.session = session.id;
     if (session.id === selected) button.setAttribute('aria-current', 'true');
     button.append(icon('message'), el('span', 'session-title', session.title));
-    if (session.status) {
-      const dot = el('span', 'dot ' + (statusNames[session.status] && session.status !== 'completed' && !isActive(session) ? 'failed' : session.status));
-      dot.setAttribute('aria-label', statusNames[session.status]);
-      button.append(dot);
-    }
+    if (session.status) button.append(sessionDot(session.status));
     button.addEventListener('click', () => select(session.id).catch(error => toast(error.message)));
     return button;
   }));
@@ -262,6 +314,7 @@ async function refreshList() {
   const revision = ++listRevision;
   const response = await request('/api/sessions');
   if (revision !== listRevision) return;
+  if (JSON.stringify(response) === JSON.stringify(list)) return;
   list = response;
   renderSessions();
 }
@@ -278,37 +331,72 @@ async function refreshDetail(id = selected, reset = false) {
   } else updateControls();
 }
 
-async function select(id, force = false) {
+function saveTabs() {
+  localStorage.setItem(OPEN_STORAGE, JSON.stringify(openIds));
+  if (selected) localStorage.setItem(ACTIVE_STORAGE, selected);
+  else localStorage.removeItem(ACTIVE_STORAGE);
+}
+
+async function select(id) {
+  if (id && !openIds.includes(id)) {
+    if (openIds.length + Number(creating) >= OPEN_LIMIT) {
+      toast('已打开 5 个会话。关闭一个标签即可打开其他会话。');
+      return;
+    }
+    openIds.push(id);
+  }
   byId('sidebar').classList.remove('visible');
   byId('mobile-nav').setAttribute('aria-expanded', 'false');
-  if (selected === id && !force) return;
+  if (selected === id) return;
   const revision = ++selectRevision;
   drafts.set(selected, prompt.value);
   selected = id;
   detail = null;
   lastDetailSignature = '';
-  if (id) localStorage.setItem('fieldwork-session', id);
-  else localStorage.removeItem('fieldwork-session');
+  saveTabs();
   prompt.value = drafts.get(id) || '';
   renderSessions();
+  byId('open-tabs').querySelector('[aria-current]')?.parentElement
+    .scrollIntoView({ block: 'nearest', inline: 'nearest' });
   renderDetail(true);
   try { await refreshDetail(id, true); } catch (error) {
     if (revision === selectRevision) throw error;
   }
 }
 
+async function closeTab(id) {
+  const index = openIds.indexOf(id);
+  openIds.splice(index, 1);
+  if (selected === id) {
+    await select(openIds[Math.min(index, openIds.length - 1)] || null);
+    byId('open-tabs').querySelector('[aria-current]')?.focus({ preventScroll: true });
+  } else {
+    saveTabs();
+    renderDock();
+    byId('open-tabs').querySelector('[aria-current]')?.focus({ preventScroll: true });
+    updateControls();
+  }
+}
+
 async function createSession() {
-  const session = await request('/api/sessions', { method: 'POST', json: {} });
-  list.unshift(session);
-  await select(session.id);
-  await refreshList();
-  return session.id;
+  if (creating || openIds.length >= OPEN_LIMIT) throw new Error('请关闭一个标签后再新建会话。');
+  creating = true;
+  updateControls();
+  try {
+    const session = await request('/api/sessions', { method: 'POST', json: {} });
+    if (!list.some(item => item.id === session.id)) list.unshift(session);
+    openIds.push(session.id);
+    await select(session.id);
+    await refreshList();
+    return session.id;
+  } finally {
+    creating = false;
+    updateControls();
+  }
 }
 
 byId('new-session').addEventListener('click', async () => {
-  byId('new-session').disabled = true;
   try { await createSession(); prompt.focus(); } catch (error) { toast(error.message); }
-  finally { byId('new-session').disabled = false; }
 });
 byId('mobile-nav').addEventListener('click', () => {
   const visible = byId('sidebar').classList.toggle('visible');
@@ -408,16 +496,26 @@ byId('rename-form').addEventListener('submit', async event => {
   } catch (error) { toast(error.message); }
 });
 
-function scheduleRefresh() {
-  if (refreshTimer) return;
+function scheduleRefresh(history = true, current = true) {
+  refreshHistory ||= history;
+  refreshCurrent ||= current;
+  if (refreshTimer || !initialized) return;
   refreshTimer = setTimeout(async () => {
     refreshTimer = null;
-    await Promise.allSettled([refreshList(), refreshDetail()]);
+    const requests = [];
+    if (refreshHistory) requests.push(refreshList());
+    if (refreshCurrent) requests.push(refreshDetail());
+    refreshHistory = false;
+    refreshCurrent = false;
+    await Promise.allSettled(requests);
   }, 140);
 }
 const stream = new EventSource('/api/events');
-stream.addEventListener('open', scheduleRefresh);
-stream.addEventListener('change', scheduleRefresh);
+stream.addEventListener('open', () => scheduleRefresh());
+stream.addEventListener('change', event => scheduleRefresh(true, JSON.parse(event.data).session === selected));
+stream.addEventListener('activity', event => {
+  if (JSON.parse(event.data).session === selected) scheduleRefresh(false, true);
+});
 window.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleRefresh(); });
 setInterval(() => { if (stream.readyState !== EventSource.OPEN && !document.hidden) scheduleRefresh(); }, 3000);
 
@@ -427,12 +525,21 @@ async function initialize() {
   engine.dataset.state = 'idle';
   const health = await request('/api/health');
   configured = health.configured;
+  maxConcurrent = health.maxConcurrent ?? OPEN_LIMIT;
   byId('setup-note').hidden = configured;
   engine.dataset.state = configured ? 'ready' : 'offline';
   engine.title = configured ? '模型已配置 · ' + health.model : '待配置模型';
   await refreshList();
-  const last = localStorage.getItem('fieldwork-session');
-  if (!selected && list.length) await select(list.find(session => session.id === last)?.id || list[0].id);
-  else updateControls();
+  const last = localStorage.getItem(ACTIVE_STORAGE);
+  const stored = localStorage.getItem(OPEN_STORAGE);
+  let ids;
+  try { ids = JSON.parse(stored); } catch { ids = null; }
+  if (!Array.isArray(ids)) ids = [list.find(session => session.id === last)?.id || list[0]?.id];
+  openIds = [...new Set(ids)].filter(id => list.some(session => session.id === id)).slice(0, OPEN_LIMIT);
+  initialized = true;
+  await select(openIds.includes(last) ? last : openIds[0] || null);
+  renderDock();
+  updateControls();
+  scheduleRefresh();
 }
 initialize().catch(error => toast(error.message));

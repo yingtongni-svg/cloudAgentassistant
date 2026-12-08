@@ -14,7 +14,7 @@
     <aside class="sidebar" id="sidebar" aria-label="会话导航">
       <div class="brand"><div class="brand-mark" aria-hidden="true"><img src="/mark.svg" alt=""></div><div><strong>Fieldwork<span>.</span></strong><small>Agent 工作台</small></div></div>
       <button type="button" class="new-session" id="new-session"><span class="icon" data-icon="plus"></span>新建会话</button>
-      <div class="nav-label">会话<span id="session-count"></span></div>
+      <div class="nav-label">全部会话<span id="session-count"></span></div>
       <div class="sessions" id="sessions"></div>
       <div class="side-footer"><div class="local-icon"><span class="icon" data-icon="box"></span></div><div><strong>本地工作区</strong><small>单用户 · Docker</small></div></div>
     </aside>
@@ -26,6 +26,10 @@
           <button type="button" class="icon-button mobile-files" id="mobile-files" title="工作文件" aria-label="工作文件" aria-pressed="false" aria-controls="file-panel"><span class="icon" data-icon="folder"></span></button>
         </div>
       </header>
+      <div class="session-dock">
+        <nav class="open-tabs" id="open-tabs" aria-label="已打开的会话"></nav>
+        <div class="dock-counts"><span id="open-count"></span><span id="run-count" role="status"></span></div>
+      </div>
       <main class="main">
         <section class="conversation" aria-label="对话">
           <div class="scroll" id="scroll">

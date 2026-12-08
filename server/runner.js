@@ -20,6 +20,10 @@ export function modelSettings() {
 
 export function makeRunner(db, root, settings, gateway, notify) {
   const active = new Map();
+  const maxConcurrent = Number(process.env.MAX_CONCURRENT_RUNS || 5);
+  if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 5) {
+    throw new Error('MAX_CONCURRENT_RUNS 必须是 1 至 5 的整数。');
+  }
   const timeoutSeconds = Math.max(1, Math.min(3600, Number(process.env.RUN_TIMEOUT_SECONDS) || 600));
   let closing = false;
   db.prepare(`UPDATE runs SET status='interrupted', ended_at=?, error=?
@@ -37,7 +41,7 @@ export function makeRunner(db, root, settings, gateway, notify) {
       .run(run.id, Date.now(), kind, safe(text));
     db.prepare(`DELETE FROM events WHERE run_id=? AND id <
       COALESCE((SELECT id FROM events WHERE run_id=? ORDER BY id DESC LIMIT 1 OFFSET 199), 0)`).run(run.id, run.id);
-    notify(run.session_id);
+    notify(run.session_id, 'activity');
   }
 
   function finish(run, status, answer = '', error = '') {
@@ -52,6 +56,7 @@ export function makeRunner(db, root, settings, gateway, notify) {
     const now = Date.now();
     db.prepare("UPDATE runs SET status='running', started_at=? WHERE id=?").run(now, run.id);
     push(run, 'status', '已启动 Codex CLI');
+    notify(run.session_id);
     const cwd = workspace(root, run.session_id);
     ensureWorkspace(cwd);
     const home = path.join(path.dirname(cwd), 'codex');
@@ -176,12 +181,13 @@ export function makeRunner(db, root, settings, gateway, notify) {
 
   function wake() {
     if (closing || !settings.ready) return;
-    const available = Math.max(0, 2 - active.size);
-    const pending = db.prepare("SELECT * FROM runs WHERE status='queued' ORDER BY created_at LIMIT ?").all(available);
+    const available = maxConcurrent - active.size;
+    if (available <= 0) return;
+    const pending = db.prepare("SELECT * FROM runs WHERE status='queued' ORDER BY created_at, rowid LIMIT ?").all(available);
     for (const run of pending) {
       try { runOnce(run); } catch (error) { finish(run, 'failed', '', '启动失败。' + error.message); }
     }
-    if (pending.length && active.size < 2) setImmediate(wake);
+    if (pending.length && active.size < maxConcurrent) setImmediate(wake);
   }
 
   function cancel(run) {
@@ -194,5 +200,5 @@ export function makeRunner(db, root, settings, gateway, notify) {
     for (const stop of active.values()) stop('interrupted');
   }
 
-  return { wake, cancel, shutdown, active };
+  return { wake, cancel, shutdown, active, maxConcurrent };
 }
